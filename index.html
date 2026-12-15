@@ -113,7 +113,7 @@ a{color:var(--acc)}
   let torrent = null, timer = null, worker = false
 
   const msg = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : '' }
-  const size = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++ } return (i ? b.toFixed(1) : b) + ' ' + u[i] }
+  const size = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++ } return (i ? b.toFixed(1) : Math.round(b)) + ' ' + u[i] }
   const time = s => { if (!isFinite(s) || s <= 0) return '–'; s = Math.round(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60; return h ? h + 'h ' + m + 'm' : m ? m + 'm ' + x + 's' : x + 's' }
 
   client.on('error', e => msg('Error: ' + (e.message || e), true))
