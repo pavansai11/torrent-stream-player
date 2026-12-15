@@ -45,6 +45,8 @@ const MIME = {
   '.mov': 'video/quicktime', '.avi': 'video/x-msvideo', '.ogv': 'video/ogg', '.ogg': 'audio/ogg',
   '.ts': 'video/mp2t', '.m2ts': 'video/mp2t', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4',
   '.wav': 'audio/wav', '.flac': 'audio/flac', '.aac': 'audio/aac', '.opus': 'audio/ogg',
+  '.mka': 'audio/x-matroska', '.ac3': 'audio/ac3', '.eac3': 'audio/eac3',
+  '.srt': 'text/plain; charset=utf-8', '.vtt': 'text/vtt; charset=utf-8',
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8'
 }
 
@@ -221,7 +223,12 @@ const server = http.createServer(async (req, res) => {
         else return json(res, 400, { error: 'Send a magnet link, info hash, torrent URL or .torrent file' })
         // Only one torrent at a time keeps all bandwidth on what is being watched.
         for (const old of [...client.torrents]) if (!(typeof id === 'string' && id.toLowerCase().includes(old.infoHash))) await removeTorrent(old)
-        const t = await addTorrent(id)
+        let t
+        try { t = await addTorrent(id) } catch (e) {
+          // Same torrent again (for example after a page reload): reuse it.
+          const d = /duplicate torrent ([a-f0-9]{40})/i.exec(e.message || '')
+          if (!d || !(t = find(d[1]))) throw e
+        }
         return json(res, 200, info(t))
       }
 

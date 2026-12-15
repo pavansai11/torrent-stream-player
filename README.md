@@ -2,6 +2,8 @@
 
 A static web page that streams a torrent in the browser while it downloads. Paste a magnet link, an info hash or a `.torrent` URL, or open a `.torrent` file, and the biggest video in it starts playing. Only the file you watch is downloaded.
 
+For a series, the episodes are listed in order, Next and Previous move between them, and the next one starts when an episode ends (sample clips are skipped). Subtitle files (`.srt`, `.vtt`) in the torrent show in a Subtitles menu, and the language you pick carries over to the next episode; you can also load a subtitle file from your device. Separate audio files that belong to an episode, and extra audio tracks the browser can see, show in an Audio menu. Subtitles and extra audio built into an MKV file don't show in browsers; with the helper, use Copy link for VLC.
+
 Built on [WebTorrent](https://github.com/webtorrent/webtorrent) 1.9.7 (MIT, see `LICENSE-webtorrent`), vendored here with its service worker so seeking works natively.
 
 ## Limits without the helper

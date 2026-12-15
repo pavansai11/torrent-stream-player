@@ -62,6 +62,12 @@ a{color:var(--acc)}
 .cmd code{flex:1 1 300px;background:#0b0c0e;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
 .cmd button{min-height:44px;font-size:14px}
 .help small{color:var(--mute);display:block;margin-top:4px}
+.tools{margin-top:10px}
+.tools button,.tools label.btn{min-height:40px;font-size:14px;padding:0 14px}
+.pick{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--mute)}
+.pick select{font:inherit;font-size:14px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 10px;max-width:220px}
+.tools[hidden],.pick[hidden],label.btn[hidden]{display:none}
+#hint{font-size:13px;color:var(--mute);margin:6px 0 0}
 </style>
 </head>
 <body>
@@ -84,6 +90,14 @@ a{color:var(--acc)}
         <video id="video" controls playsinline preload="auto"></video>
         <div class="empty" id="empty">Drop a .torrent file here, or paste a magnet link above.</div>
       </div>
+      <div class="tools row" id="tools" hidden>
+        <button id="prev" type="button" class="ghost" hidden>Previous</button>
+        <button id="next" type="button" class="ghost" hidden>Next episode</button>
+        <label class="pick">Subtitles <select id="cc"><option value="">Off</option></select></label>
+        <label class="btn" tabindex="0">Add subtitle file<input id="subFile" type="file" accept=".srt,.vtt"></label>
+        <label class="pick" id="audWrap" hidden>Audio <select id="aud"></select></label>
+      </div>
+      <p id="hint" hidden></p>
     </div>
     <aside class="panel" aria-live="polite">
       <h2>Now loading</h2>
@@ -157,6 +171,13 @@ a{color:var(--acc)}
   const PLAYABLE = /\.(mp4|m4v|webm|mkv|mov|ogv|ogg|mp3|m4a|wav|flac|aac|opus)$/i
   const VIDEO = /\.(mp4|m4v|webm|mkv|mov|ogv)$/i
   const HELPERS = ['http://127.0.0.1:8888', 'http://localhost:8888']
+  const SUBS = /\.(srt|vtt)$/i
+  const EXTRA_AUDIO = /\.(mka|m4a|aac|mp3|opus|ogg|flac|ac3|eac3)$/i
+  const byName = (a, b) => (a.path || a.name).localeCompare(b.path || b.name, undefined, { numeric: true, sensitivity: 'base' })
+  const stem = n => n.replace(/\.[^.]+$/, '').toLowerCase()
+
+  let allFiles = [], media = [], current = -1
+  let subPref = null, audPref = null, localSubs = []
 
   let client = null, torrent = null, timer = null, worker = false
   let helper = null, hHash = null, hRendered = false, hStream = null, hMagnet = ''
@@ -219,6 +240,9 @@ a{color:var(--acc)}
     $('files').innerHTML = ''; $('name').textContent = 'Nothing yet'
     $('stop').disabled = $('share').disabled = true
     $('vlc').hidden = true
+    clearTracks(); localSubs = []; useAudio('')
+    allFiles = []; media = []; current = -1
+    $('tools').hidden = true; $('hint').hidden = true
     $('empty').hidden = false
     $('empty').textContent = 'Drop a .torrent file here, or paste a magnet link above.'
     show()
@@ -234,7 +258,10 @@ a{color:var(--acc)}
 
   function renderFiles (files, onPlay) {
     $('files').innerHTML = ''
-    const list = files.filter(f => PLAYABLE.test(f.name)).sort((a, b) => b.length - a.length)
+    allFiles = files
+    const vids = files.filter(f => VIDEO.test(f.name)).sort(byName)
+    const list = vids.concat(files.filter(f => PLAYABLE.test(f.name) && !VIDEO.test(f.name)).sort(byName))
+    media = list
     for (const f of list) {
       const li = document.createElement('li'), b = document.createElement('button')
       b.type = 'button'; b.dataset.i = f.i
@@ -272,11 +299,11 @@ a{color:var(--acc)}
     if (t !== torrent) return
     $('name').textContent = t.name
     $('share').disabled = false
-    const list = renderFiles(t.files.map((f, i) => ({ i, name: f.name, length: f.length })), i => play(t, i))
+    const list = renderFiles(t.files.map((f, i) => ({ i, name: f.name, path: f.path, length: f.length })), i => play(t, i))
     if (!list.length) { msg('No playable video or audio file in this torrent.', true); $('empty').textContent = 'Nothing playable here.'; return }
     t.files.forEach(f => f.deselect())
     t.deselect(0, t.pieces.length - 1, false)
-    play(t, (list.find(f => VIDEO.test(f.name)) || list[0]).i)
+    play(t, firstPick(list).i)
   }
 
   function play (t, i) {
@@ -292,6 +319,7 @@ a{color:var(--acc)}
     } else {
       f.renderTo(v, { autoplay: true, controls: true }, err => err && msg('This file can\'t play in the browser: ' + err.message, true))
     }
+    afterPlay(i)
   }
 
   // ---- Helper engine ----
@@ -329,7 +357,7 @@ a{color:var(--acc)}
     $('share').disabled = !hMagnet
     const list = renderFiles(s.files, i => playHelper(i, s.files))
     if (!list.length) { msg('No playable video or audio file in this torrent.', true); $('empty').textContent = 'Nothing playable here.'; return }
-    playHelper((list.find(f => VIDEO.test(f.name)) || list[0]).i, s.files)
+    playHelper(firstPick(list).i, s.files)
   }
 
   async function playHelper (i, files) {
@@ -344,7 +372,171 @@ a{color:var(--acc)}
     v.play().catch(() => {})
     $('vlc').hidden = false
     msg('Streaming ' + f.name + ' through the helper')
+    afterPlay(i)
   }
+
+  // ---- Episodes, subtitles and audio ----
+  function firstPick (list) {
+    const vids = list.filter(f => VIDEO.test(f.name))
+    if (!vids.length) return list[0]
+    const big = Math.max(...vids.map(f => f.length))
+    return vids.find(f => f.length >= big * 0.4) || vids[0]  // skips short sample clips
+  }
+  const playIndex = i => helper !== null && hHash ? playHelper(i, allFiles) : torrent && play(torrent, i)
+  const isSample = (m, list) => VIDEO.test(m.name) && (/(^|[\W_])sample([\W_]|$)/i.test(m.name) || m.length < Math.max(...list.map(x => x.length)) * 0.2)
+  function siblings () {
+    const f = allFiles.find(x => x.i === current)
+    if (!f) return []
+    const l = media.filter(m => VIDEO.test(m.name) === VIDEO.test(f.name))
+    return l.filter(m => m.i === f.i || !isSample(m, l))  // episodes only, no sample clips
+  }
+  function step (d) { const l = siblings(), k = l.findIndex(f => f.i === current); return l[k + d] }
+
+  // Read a small file from the torrent (subtitles).
+  function readFile (j) {
+    if (helper !== null && hHash) return fetch(fileUrl(j)).then(r => { if (!r.ok) throw new Error(r.statusText); return r.arrayBuffer() })
+    const f = torrent.files[j]; f.select()
+    return new Promise((res, rej) => f.getBuffer((e, b) => e ? rej(e) : res(b)))
+  }
+  const fileUrl = j => { const f = allFiles.find(x => x.i === j); return absBase() + '/stream/' + hHash + '/' + j + '/' + encodeURIComponent(f.name) }
+
+  // Files that belong to this episode: same name start, or the only video's extras.
+  function extrasFor (f, re) {
+    const cands = allFiles.filter(x => re.test(x.name) && x.i !== f.i), b = stem(f.name)
+    const same = cands.filter(x => stem(x.name).startsWith(b) || (x.path || '').toLowerCase().includes(b + '/'))
+    if (same.length) return same.map(x => ({ f: x, label: labelFor(x, b) }))
+    if (allFiles.filter(x => VIDEO.test(x.name)).length === 1) return cands.map(x => ({ f: x, label: stem(x.name) }))
+    return []
+  }
+  function labelFor (x, b) {
+    const s = stem(x.name)
+    const rest = s.startsWith(b) ? s.slice(b.length).replace(/^[\s._-]+/, '') : s
+    return rest || x.name.replace(/\.[^.]+$/, '')
+  }
+
+  function toVtt (buf) {
+    let s = new TextDecoder('utf-8').decode(buf)
+    if (s.includes('\uFFFD')) s = new TextDecoder('windows-1252').decode(buf)
+    s = s.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+    if (/^WEBVTT/.test(s)) return s
+    s = s.replace(/(\d+):(\d{2}):(\d{2})[,.](\d{1,3})/g, (m, h, mi, se, ms) => h.padStart(2, '0') + ':' + mi + ':' + se + '.' + ms.padEnd(3, '0'))
+    s = s.replace(/<\/?font[^>]*>/gi, '').replace(/\{\\[^}]*\}/g, '')
+    return 'WEBVTT\n\n' + s
+  }
+
+  const loaded = new Map()  // option value -> <track>
+  function clearTracks () {
+    for (const t of loaded.values()) { URL.revokeObjectURL(t.src); t.remove() }
+    loaded.clear()
+    const cc = $('cc'); cc.length = 1; cc.value = ''
+  }
+  function addOption (sel, value, label) { const o = document.createElement('option'); o.value = value; o.textContent = label; sel.append(o) }
+
+  async function useSubs (value) {
+    const v = $('video')
+    for (const t of v.textTracks) t.mode = 'disabled'
+    if (!value) return
+    let el = loaded.get(value)
+    if (!el) {
+      try {
+        const buf = value.startsWith('l:') ? localSubs[+value.slice(2)].buf : await readFile(+value.slice(2))
+        el = document.createElement('track')
+        el.kind = 'subtitles'; el.label = $('cc').selectedOptions[0].textContent
+        el.src = URL.createObjectURL(new Blob([toVtt(buf)], { type: 'text/vtt' }))
+        v.append(el); loaded.set(value, el)
+      } catch (e) { msg('Could not load those subtitles: ' + (e.message || e), true); return }
+    }
+    if ($('cc').value === value) el.track.mode = 'showing'
+  }
+
+  // A separate audio file plays in step with the video; the video's own sound is muted.
+  const ext = new Audio(); ext.preload = 'auto'
+  let extOn = false
+  function useAudio (value) {
+    const v = $('video')
+    if (extOn) { extOn = false; ext.pause(); ext.removeAttribute('src'); ext.load(); v.muted = false }
+    if (!value) return
+    if (value.startsWith('e:')) { const k = +value.slice(2); for (let n = 0; n < v.audioTracks.length; n++) v.audioTracks[n].enabled = n === k; return }
+    const j = +value.slice(2)
+    if (helper !== null && hHash) ext.src = fileUrl(j)
+    else {
+      const f = torrent.files[j]; f.select()
+      if (worker && navigator.serviceWorker.controller) f.streamTo(ext)
+      else { msg('Separate audio files need the helper or a browser with service workers.', true); $('aud').value = ''; return }
+    }
+    extOn = true; v.muted = true
+    ext.volume = v.volume; ext.playbackRate = v.playbackRate; ext.currentTime = v.currentTime
+    if (!v.paused) ext.play().catch(() => {})
+  }
+  {
+    const v = $('video')
+    v.addEventListener('play', () => extOn && ext.play().catch(() => {}))
+    v.addEventListener('playing', () => extOn && ext.play().catch(() => {}))
+    for (const ev of ['pause', 'waiting']) v.addEventListener(ev, () => extOn && ext.pause())
+    v.addEventListener('seeked', () => { if (extOn) ext.currentTime = v.currentTime })
+    v.addEventListener('ratechange', () => { ext.playbackRate = v.playbackRate })
+    v.addEventListener('volumechange', () => { if (extOn) { ext.volume = v.volume; if (!v.muted) v.muted = true } })
+    setInterval(() => { if (extOn && !v.paused && Math.abs(ext.currentTime - v.currentTime) > 0.3) ext.currentTime = v.currentTime }, 1000)
+    v.addEventListener('loadedmetadata', fillAudio)
+    v.addEventListener('ended', () => {
+      const n = step(1)
+      if (n) { msg('Playing the next episode: ' + n.name); playIndex(n.i) }
+    })
+  }
+
+  function fillAudio () {
+    const f = allFiles.find(x => x.i === current), aud = $('aud'), v = $('video')
+    if (!f) return
+    aud.length = 0
+    const opts = []
+    if (v.audioTracks && v.audioTracks.length > 1) {
+      for (let n = 0; n < v.audioTracks.length; n++) { const a = v.audioTracks[n]; opts.push(['e:' + n, a.label || a.language || 'Track ' + (n + 1)]) }
+    } else opts.push(['', 'Built in'])
+    if (VIDEO.test(f.name)) for (const x of extrasFor(f, EXTRA_AUDIO)) opts.push(['x:' + x.f.i, x.label])
+    for (const [val, label] of opts) addOption(aud, val, label)
+    $('audWrap').hidden = opts.length < 2
+    const pref = audPref && opts.find(o => o[1] === audPref)
+    aud.value = opts.find(o => o[0].startsWith('e:') && v.audioTracks[+o[0].slice(2)].enabled) ? opts.find(o => o[0].startsWith('e:') && v.audioTracks[+o[0].slice(2)].enabled)[0] : opts[0][0]
+    if (pref && pref[0] !== aud.value) { aud.value = pref[0]; useAudio(pref[0]) }
+  }
+
+  function afterPlay (i) {
+    current = i
+    const f = allFiles.find(x => x.i === i), l = siblings()
+    clearTracks(); useAudio('')
+    $('tools').hidden = false
+    $('prev').hidden = $('next').hidden = l.length < 2
+    $('prev').disabled = !step(-1); $('next').disabled = !step(1)
+    $('next').textContent = VIDEO.test(f.name) ? 'Next episode' : 'Next'
+    const cc = $('cc')
+    const subs = extrasFor(f, SUBS)
+    subs.forEach(x => addOption(cc, 'f:' + x.f.i, x.label))
+    localSubs.forEach((x, k) => addOption(cc, 'l:' + k, x.label))
+    $('audWrap').hidden = true
+    if (l.length > 1) msg((VIDEO.test(f.name) ? 'Episode ' : 'Track ') + (l.findIndex(x => x.i === i) + 1) + ' of ' + l.length + ': ' + f.name)
+    const hint = []
+    if (/\.mkv$/i.test(f.name)) hint.push('Subtitles and extra audio built into an MKV file don\'t show in browsers.' + (helper !== null ? ' Use Copy link for VLC to get them.' : ''))
+    $('hint').textContent = hint.join(' '); $('hint').hidden = !hint.length
+    // Keep the subtitle language you picked for the next episode.
+    if (subPref) {
+      const o = [...cc.options].find(o => o.value && o.textContent === subPref) || (subPref !== 'off' && [...cc.options].find(o => o.value.startsWith('f:')))
+      if (o) { cc.value = o.value; useSubs(o.value) }
+    }
+  }
+
+  $('cc').addEventListener('change', e => { subPref = e.target.value ? e.target.selectedOptions[0].textContent : null; useSubs(e.target.value) })
+  $('aud').addEventListener('change', e => { audPref = e.target.selectedOptions[0].textContent; useAudio(e.target.value) })
+  $('prev').addEventListener('click', () => { const p = step(-1); if (p) playIndex(p.i) })
+  $('next').addEventListener('click', () => { const n = step(1); if (n) playIndex(n.i) })
+  $('subFile').addEventListener('change', async e => {
+    const file = e.target.files[0]; e.target.value = ''
+    if (!file) return
+    localSubs.push({ label: file.name.replace(/\.[^.]+$/, ''), buf: await file.arrayBuffer() })
+    const k = localSubs.length - 1
+    addOption($('cc'), 'l:' + k, localSubs[k].label)
+    $('cc').value = 'l:' + k; subPref = localSubs[k].label
+    useSubs('l:' + k)
+  })
 
   $('video').addEventListener('error', () => {
     if (torrent || hHash) msg('Your browser can\'t play this file format.' + (hHash ? ' Use Copy link for VLC and open it in VLC.' : ' Try an MP4 or WebM file.'), true)
