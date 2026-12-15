@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Torrent stream player</title>
+<meta name="description" content="Paste a magnet link or open a .torrent file and watch the video in your browser while it downloads. Runs fully in the browser with WebTorrent.">
+<style>
+:root{color-scheme:dark;--bg:#111214;--panel:#1b1d21;--line:#2c2f35;--ink:#eceae6;--mute:#9a9ea6;--acc:#ff5a36;--ok:#3ccf8e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:8px 0 6px;letter-spacing:-.02em}
+h1 b{color:var(--acc)}
+p{margin:0 0 10px}
+.sub{color:var(--mute);max-width:70ch}
+form{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 10px}
+input[type=text]{flex:1 1 420px;font:inherit;font-size:16px;line-height:1.3;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:48px}
+input[type=text]:focus,button:focus-visible,label.btn:focus-within{outline:2px solid var(--acc);outline-offset:2px}
+button,label.btn{font:inherit;font-weight:600;font-size:15px;line-height:1;border:0;border-radius:10px;padding:0 18px;min-height:48px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;color:#fff;background:var(--acc)}
+button.ghost,label.btn{background:var(--panel);border:1px solid var(--line);color:var(--ink)}
+label.btn input{position:absolute;opacity:0;width:1px;height:1px}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;margin-top:16px}
+@media(max-width:900px){.stage{grid-template-columns:minmax(0,1fr)}}
+.screen{background:#000;border-radius:14px;aspect-ratio:16/9;position:relative;overflow:hidden;border:1px solid var(--line)}
+.screen video{width:100%;height:100%;display:block;background:#000}
+.empty[hidden]{display:none}
+.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--mute);padding:20px}
+.drop .screen{outline:3px dashed var(--acc);outline-offset:-10px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h2{font-size:15px;margin:0 0 10px;color:var(--mute);font-weight:600}
+.bar{height:10px;background:#2a2d33;border-radius:6px;overflow:hidden;margin:8px 0 12px}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
+.stats div span{display:block;font-size:13px;color:var(--mute)}
+.stats div b{font-size:20px;font-variant-numeric:tabular-nums}
+#name{font-weight:600;overflow-wrap:anywhere;margin-bottom:4px}
+#files{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto}
+#files li{border-top:1px solid var(--line)}
+#files button{width:100%;justify-content:space-between;background:none;border:0;color:var(--ink);padding:10px 4px;min-height:44px;font-weight:500;text-align:left;border-radius:6px}
+#files button span{overflow-wrap:anywhere}
+#files button small{color:var(--mute);flex:none}
+#files button.on{color:var(--acc)}
+#files button:disabled{opacity:.45}
+#msg{min-height:1.5em;color:var(--mute);font-size:14px;margin:4px 0 0}
+#msg.err{color:#ff8a73}
+.note{font-size:14px;color:var(--mute);border-left:3px solid var(--acc);padding-left:10px;margin-top:22px;max-width:80ch}
+a{color:var(--acc)}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<main id="app">
+  <h1>Torrent <b>stream</b> player</h1>
+  <p class="sub">Paste a magnet link or open a .torrent file, pick a video, and it starts playing while it downloads. Everything runs in your browser.</p>
+
+  <form id="f">
+    <input id="magnet" type="text" placeholder="magnet:?xt=urn:btih:… or https://…/file.torrent" autocomplete="off" spellcheck="false" aria-label="Magnet link or torrent URL">
+    <button id="go" type="submit">Stream</button>
+    <label class="btn" tabindex="0">Open .torrent<input id="file" type="file" accept=".torrent,application/x-bittorrent"></label>
+    <button id="sample" type="button" class="ghost">Try sample (Sintel)</button>
+  </form>
+  <p id="msg" role="status"></p>
+
+  <div class="stage" id="stage">
+    <div>
+      <div class="screen">
+        <video id="video" controls playsinline preload="auto"></video>
+        <div class="empty" id="empty">Drop a .torrent file here, or paste a magnet link above.</div>
+      </div>
+    </div>
+    <aside class="panel" aria-live="polite">
+      <h2>Now loading</h2>
+      <div id="name">Nothing yet</div>
+      <div class="bar" aria-hidden="true"><i id="prog"></i></div>
+      <div class="stats">
+        <div><span>Downloaded</span><b id="pct">0%</b></div>
+        <div><span>Peers</span><b id="peers">0</b></div>
+        <div><span>Download</span><b id="down">0 B/s</b></div>
+        <div><span>Upload</span><b id="up">0 B/s</b></div>
+        <div><span>Received</span><b id="got">0 B</b></div>
+        <div><span>Time left</span><b id="eta">–</b></div>
+      </div>
+      <h2 style="margin-top:16px">Files</h2>
+      <ul id="files"></ul>
+      <div class="row" style="margin-top:12px">
+        <button id="stop" type="button" class="ghost" disabled>Stop</button>
+        <button id="share" type="button" class="ghost" disabled>Copy share link</button>
+      </div>
+    </aside>
+  </div>
+
+  <p class="note">Browsers can only connect to peers that support WebRTC (web peers such as other WebTorrent users, or torrents with a web seed). Many ordinary torrents have few or no web peers, so they may load slowly or not at all. Playback works for MP4 and WebM; MKV plays only if your browser supports its codecs. Only stream content you have the right to watch.</p>
+</main>
+
+<script src="webtorrent.min.js"></script>
+<script>
+{
+  const $ = id => document.getElementById(id)
+  const TRACKERS = [
+    'wss://tracker.openwebtorrent.com',
+    'wss://tracker.webtorrent.dev',
+    'wss://tracker.files.fm:7073/announce',
+    'wss://tracker.btorrent.xyz'
+  ]
+  const SAMPLE = 'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=wss%3A%2F%2Ftracker.btorrent.xyz&tr=wss%3A%2F%2Ftracker.openwebtorrent.com&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F&xs=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fsintel.torrent'
+  const PLAYABLE = /\.(mp4|m4v|webm|mkv|mov|ogv|ogg|mp3|m4a|wav|flac|aac|opus)$/i
+  const VIDEO = /\.(mp4|m4v|webm|mkv|mov|ogv)$/i
+
+  const client = new WebTorrent({ maxConns: 100 })
+  let torrent = null, timer = null, worker = false
+
+  const msg = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : '' }
+  const size = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++ } return (i ? b.toFixed(1) : b) + ' ' + u[i] }
+  const time = s => { if (!isFinite(s) || s <= 0) return '–'; s = Math.round(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60; return h ? h + 'h ' + m + 'm' : m ? m + 'm ' + x + 's' : x + 's' }
+
+  client.on('error', e => msg('Error: ' + (e.message || e), true))
+
+  // Service worker gives native streaming with seeking; MediaSource rendering is the fallback.
+  const ready = ('serviceWorker' in navigator && location.protocol !== 'file:')
+    ? navigator.serviceWorker.register('sw.min.js', { scope: './' }).then(reg => {
+        const w = reg.active || reg.waiting || reg.installing
+        return w.state === 'activated' ? w : new Promise(res => w.addEventListener('statechange', () => w.state === 'activated' && res(w)))
+      }).then(w => { client.loadWorker(w); worker = true }).catch(e => { console.warn('Service worker unavailable', e) })
+    : Promise.resolve()
+
+  function stop () {
+    clearInterval(timer)
+    if (torrent) { try { torrent.destroy() } catch (e) {} }
+    torrent = null
+    const v = $('video'); v.pause(); v.removeAttribute('src'); v.load()
+    $('files').innerHTML = ''; $('name').textContent = 'Nothing yet'
+    $('stop').disabled = $('share').disabled = true
+    $('empty').hidden = false
+    tick()
+  }
+
+  function tick () {
+    const t = torrent
+    $('prog').style.width = (t ? t.progress * 100 : 0) + '%'
+    $('pct').textContent = (t ? (t.progress * 100).toFixed(1) : 0) + '%'
+    $('peers').textContent = t ? t.numPeers : 0
+    $('down').textContent = size(t ? t.downloadSpeed : 0) + '/s'
+    $('up').textContent = size(t ? t.uploadSpeed : 0) + '/s'
+    $('got').textContent = size(t ? t.downloaded : 0)
+    $('eta').textContent = t && t.done ? 'Done' : time(t ? t.timeRemaining / 1000 : 0)
+  }
+
+  async function start (id) {
+    await ready
+    stop()
+    msg('Connecting to peers…')
+    $('empty').textContent = 'Fetching torrent info…'
+    $('stop').disabled = false
+    const opts = { announce: TRACKERS }
+    try {
+      torrent = client.add(id, opts)
+    } catch (e) { msg('Could not add this torrent: ' + e.message, true); return }
+    torrent.on('error', e => msg('Error: ' + (e.message || e), true))
+    torrent.on('warning', e => console.warn(e))
+    timer = setInterval(tick, 1000)
+    torrent.on('metadata', () => msg('Got torrent info, finding peers…'))
+    torrent.on('ready', () => onReady(torrent))
+    torrent.on('done', () => { msg('Download complete.'); tick() })
+  }
+
+  function onReady (t) {
+    if (t !== torrent) return
+    $('name').textContent = t.name
+    $('share').disabled = false
+    const files = t.files.map((f, i) => ({ f, i })).filter(x => PLAYABLE.test(x.f.name))
+    $('files').innerHTML = ''
+    if (!files.length) { msg('No playable video or audio file in this torrent.', true); $('empty').textContent = 'Nothing playable here.'; return }
+    files.sort((a, b) => b.f.length - a.f.length)
+    for (const { f, i } of files) {
+      const li = document.createElement('li'), b = document.createElement('button')
+      b.type = 'button'; b.dataset.i = i
+      const n = document.createElement('span'); n.textContent = f.name
+      const s = document.createElement('small'); s.textContent = size(f.length)
+      b.append(n, s); li.append(b); $('files').append(li)
+      b.addEventListener('click', () => play(t, i))
+    }
+    // Only fetch what is watched: deselect everything, then play the biggest video.
+    t.files.forEach(f => f.deselect())
+    t.deselect(0, t.pieces.length - 1, false)
+    const best = files.find(x => VIDEO.test(x.f.name)) || files[0]
+    play(t, best.i)
+  }
+
+  function play (t, i) {
+    const f = t.files[i], v = $('video')
+    t.files.forEach((x, j) => j !== i && x.deselect())
+    f.select()
+    for (const b of $('files').querySelectorAll('button')) b.classList.toggle('on', +b.dataset.i === i)
+    $('empty').hidden = true
+    msg('Streaming ' + f.name + (worker ? '' : ' (compatibility mode)'))
+    if (worker && navigator.serviceWorker.controller) {
+      f.streamTo(v)
+      v.play().catch(() => {})
+    } else {
+      f.renderTo(v, { autoplay: true, controls: true }, err => err && msg('This file can\'t play in the browser: ' + err.message, true))
+    }
+  }
+
+  $('video').addEventListener('error', () => {
+    if (torrent) msg('Your browser can\'t play this file format (try an MP4 or WebM file).', true)
+  })
+
+  $('f').addEventListener('submit', e => {
+    e.preventDefault()
+    const v = $('magnet').value.trim()
+    if (!v) { msg('Paste a magnet link or a .torrent URL first.', true); return }
+    if (!/^magnet:\?/i.test(v) && !/^https?:\/\//i.test(v) && !/^[a-f0-9]{40}$/i.test(v)) { msg('That doesn\'t look like a magnet link, info hash or torrent URL.', true); return }
+    start(v)
+  })
+  $('file').addEventListener('change', e => { const file = e.target.files[0]; if (file) { $('magnet').value = ''; start(file) } e.target.value = '' })
+  $('sample').addEventListener('click', () => { $('magnet').value = SAMPLE; start(SAMPLE) })
+  $('stop').addEventListener('click', () => { stop(); msg('Stopped.') })
+  $('share').addEventListener('click', async () => {
+    if (!torrent) return
+    const link = location.href.split('#')[0] + '#' + torrent.magnetURI
+    try { await navigator.clipboard.writeText(link); msg('Share link copied.') } catch (e) { msg(link) }
+  })
+
+  const stage = $('stage')
+  stage.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop') })
+  stage.addEventListener('dragleave', () => document.body.classList.remove('drop'))
+  stage.addEventListener('drop', e => {
+    e.preventDefault(); document.body.classList.remove('drop')
+    const file = e.dataTransfer.files[0]
+    if (file) start(file)
+    else { const t = e.dataTransfer.getData('text'); if (t) { $('magnet').value = t; start(t.trim()) } }
+  })
+
+  // A magnet link after # in the address opens straight away, so links can be shared.
+  const fromHash = decodeURIComponent(location.hash.slice(1))
+  if (/^magnet:\?/i.test(fromHash)) { $('magnet').value = fromHash; start(fromHash) }
+  tick()
+}
+</script>
+</body>
+</html>
