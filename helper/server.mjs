@@ -267,7 +267,11 @@ server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(`\nTorrent stream helper ${VERSION} is running.`)
   console.log(`  Player on this computer: http://localhost:${PORT}`)
   if (PORT === 8888) console.log('  Or open https://pavansai11.github.io/torrent-stream-player/ and it will use this helper.')
-  if (LAN) for (const ip of lanAddresses()) console.log(`  On your phone or TV (same Wi-Fi): http://${ip}:${PORT}`)
+  if (LAN) {
+    const ips = lanAddresses()
+    for (const ip of ips) console.log(`  On your phone or TV (same Wi-Fi): http://${ip}:${PORT}`)
+    if (!ips.length) console.log(`  On your phone or TV (same Wi-Fi): http://<this device's IP address>:${PORT} (find the IP in its Wi-Fi settings)`)
+  }
   else console.log('  To watch on a phone on the same Wi-Fi, restart with --lan')
   console.log(`  Downloads go to ${DIR}${KEEP ? '' : ' (deleted when you close a torrent or stop the helper)'}`)
   console.log('Keep this window open while you watch. Press Ctrl+C to stop.\n')

@@ -20,6 +20,8 @@ curl -fsSLO https://pavansai11.github.io/torrent-stream-player/helper.mjs && nod
 iwr https://pavansai11.github.io/torrent-stream-player/helper.mjs -OutFile helper.mjs -UseBasicParsing; node helper.mjs
 ```
 
+On an Android phone without a computer, install the Termux app, run `pkg update -y && pkg install -y nodejs-lts curl`, then the Mac/Linux command above, and open `http://localhost:8888` in Chrome on the phone. iPhones can't run the helper.
+
 Options: `--lan` (also serve the player to phones and TVs on the same Wi-Fi), `--port 8888`, `--dir <folder>` for downloads (default: a temp folder), `--keep` to keep the data after you stop, `--allow-origin <url>` to let another copy of the page use it.
 
 Downloaded pieces are deleted when you press Stop or close the helper. The helper only accepts requests from this site and from its own address.

@@ -55,6 +55,7 @@ a{color:var(--acc)}
 .mode.on{color:var(--ink)}
 .help{margin-top:28px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 18px 8px}
 .help h2{font-size:22px;margin:0 0 6px;line-height:1.2}
+.help h3{font-size:18px;margin:22px 0 4px;line-height:1.25}
 .help ol{padding-left:22px;margin:10px 0}
 .help li{margin-bottom:12px}
 .cmd{display:flex;gap:8px;align-items:stretch;margin-top:6px;flex-wrap:wrap}
@@ -123,6 +124,19 @@ a{color:var(--acc)}
         <small>It prints an address like http://192.168.1.20:8888. Open that on the phone while it's on the same Wi-Fi as the computer. If your computer asks whether Node.js may accept connections, choose Allow.</small>
       </li>
     </ol>
+    <h3>On an Android phone, without a computer</h3>
+    <ol>
+      <li>Install the free Termux app from F-Droid or Google Play, and open it.</li>
+      <li>Install Node.js (one time):
+        <div class="cmd"><code id="cmd4">pkg update -y &amp;&amp; pkg install -y nodejs-lts curl</code><button type="button" class="ghost" data-copy="cmd4">Copy</button></div>
+      </li>
+      <li>Download and start the helper:
+        <div class="cmd"><code id="cmd5">curl -fsSLO https://pavansai11.github.io/torrent-stream-player/helper.mjs &amp;&amp; node helper.mjs</code><button type="button" class="ghost" data-copy="cmd5">Copy</button></div>
+        <small>Next time, open Termux and run <code>node helper.mjs</code>.</small>
+      </li>
+      <li>Switch to Chrome on the same phone and open <a href="http://localhost:8888">http://localhost:8888</a>. Paste the magnet link there.</li>
+    </ol>
+    <p class="note">Leave Termux running in the background while you watch. To stop Android from pausing it when the screen turns off, pull down the Termux notification and tap Acquire wakelock. The phone needs free storage for the video. iPhones can't run the helper; use a computer with <code>--lan</code> instead.</p>
     <p class="note" style="margin-top:6px">The helper saves pieces to a temporary folder and deletes them when you press Stop or close the helper, so keep enough free disk space for the file you watch. MP4 plays everywhere. MKV plays in Chrome and Edge when it uses common codecs; if a file won't play, use Copy link for VLC and open it in VLC (Media → Open Network Stream). Only stream content you have the right to watch.</p>
   </section>
 
