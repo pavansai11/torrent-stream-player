@@ -139,7 +139,7 @@ button:disabled{opacity:.5;cursor:default}
 @media(max-width:900px){.stage{grid-template-columns:minmax(0,1fr)}}
 .screen{background:#000;border-radius:14px;aspect-ratio:16/9;position:relative;overflow:hidden;border:1px solid var(--line)}
 .screen video{width:100%;height:100%;display:block;background:#000}
-.empty[hidden]{display:none}
+.empty[hidden],button[hidden]{display:none}
 .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--mute);padding:20px}
 .drop .screen{outline:3px dashed var(--acc);outline-offset:-10px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
