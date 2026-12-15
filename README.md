@@ -4,9 +4,27 @@ A static web page that streams a torrent in the browser while it downloads. Past
 
 Built on [WebTorrent](https://github.com/webtorrent/webtorrent) 1.9.7 (MIT, see `LICENSE-webtorrent`), vendored here with its service worker so seeking works natively.
 
-## Limits
+## Limits without the helper
 
 Browsers can only connect to WebRTC peers (other WebTorrent users, or torrents with a web seed). Many ordinary torrents have no such peers and won't load. MP4 and WebM play everywhere; MKV depends on the browser's codecs.
+
+## The helper
+
+`helper.mjs` is one file that runs with Node.js 22 or newer. It joins torrents like a desktop client (TCP peers, DHT, UDP and HTTP trackers), downloads the pieces you're about to watch first, and streams the video to the page over `http://localhost:8888` with seeking. The page finds it on its own; the dot at the top turns green.
+
+```
+# Mac or Linux
+curl -fsSLO https://pavansai11.github.io/torrent-stream-player/helper.mjs && node helper.mjs
+
+# Windows PowerShell
+iwr https://pavansai11.github.io/torrent-stream-player/helper.mjs -OutFile helper.mjs -UseBasicParsing; node helper.mjs
+```
+
+Options: `--lan` (also serve the player to phones and TVs on the same Wi-Fi), `--port 8888`, `--dir <folder>` for downloads (default: a temp folder), `--keep` to keep the data after you stop, `--allow-origin <url>` to let another copy of the page use it.
+
+Downloaded pieces are deleted when you press Stop or close the helper. The helper only accepts requests from this site and from its own address.
+
+The source is in `helper/server.mjs`. To rebuild the one-file version: `npm install`, then `npm run build`.
 
 Only stream content you have the right to watch.
 

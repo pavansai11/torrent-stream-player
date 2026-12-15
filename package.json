@@ -1,0 +1,24 @@
+{
+  "name": "torrent-stream-player",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web torrent stream player and its helper, which joins torrents like a desktop client and streams the video to the player.",
+  "type": "module",
+  "scripts": {
+    "build": "node helper/build.mjs",
+    "helper": "node helper/server.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "webtorrent": "3.0.21"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  },
+  "license": "MIT",
+  "overrides": {
+    "ip-set": "2.2.0"
+  }
+}

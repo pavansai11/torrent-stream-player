@@ -49,12 +49,25 @@ button:disabled{opacity:.5;cursor:default}
 .note{font-size:14px;color:var(--mute);border-left:3px solid var(--acc);padding-left:10px;margin-top:22px;max-width:80ch}
 a{color:var(--acc)}
 @media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+.mode{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--mute);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 12px;margin-top:4px}
+.mode i{width:9px;height:9px;border-radius:50%;background:#777;flex:none}
+.mode.on i{background:var(--ok)}
+.mode.on{color:var(--ink)}
+.help{margin-top:28px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 18px 8px}
+.help h2{font-size:22px;margin:0 0 6px;line-height:1.2}
+.help ol{padding-left:22px;margin:10px 0}
+.help li{margin-bottom:12px}
+.cmd{display:flex;gap:8px;align-items:stretch;margin-top:6px;flex-wrap:wrap}
+.cmd code{flex:1 1 300px;background:#0b0c0e;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.cmd button{min-height:44px;font-size:14px}
+.help small{color:var(--mute);display:block;margin-top:4px}
 </style>
 </head>
 <body>
 <main id="app">
   <h1>Torrent <b>stream</b> player</h1>
-  <p class="sub">Paste a magnet link or open a .torrent file, pick a video, and it starts playing while it downloads. Everything runs in your browser.</p>
+  <p class="sub">Paste a magnet link or open a .torrent file, pick a video, and it starts playing while it downloads.</p>
+  <div class="mode" id="mode"><i></i><span id="modeText">Checking for the helper…</span></div>
 
   <form id="f">
     <input id="magnet" type="text" placeholder="magnet:?xt=urn:btih:… or https://…/file.torrent" autocomplete="off" spellcheck="false" aria-label="Magnet link or torrent URL">
@@ -88,11 +101,32 @@ a{color:var(--acc)}
       <div class="row" style="margin-top:12px">
         <button id="stop" type="button" class="ghost" disabled>Stop</button>
         <button id="share" type="button" class="ghost" disabled>Copy share link</button>
+        <button id="vlc" type="button" class="ghost" hidden>Copy link for VLC</button>
       </div>
     </aside>
   </div>
 
-  <p class="note">Browsers can only connect to peers that support WebRTC (web peers such as other WebTorrent users, or torrents with a web seed). Many ordinary torrents have few or no web peers, so they may load slowly or not at all. Playback works for MP4 and WebM; MKV plays only if your browser supports its codecs. Only stream content you have the right to watch.</p>
+  <section class="help" id="helper">
+    <h2>Get the helper for torrents that won't load</h2>
+    <p>On its own, a browser can only reach web peers, so most ordinary torrents stay at 0 peers. The free helper runs on your computer, connects to every peer like a desktop torrent app, and feeds the video to this page. It downloads from the start of the file first, so playback begins after a few seconds and you can skip ahead.</p>
+    <ol>
+      <li>Install Node.js 22 or newer from <a href="https://nodejs.org/">nodejs.org</a> (free, one time). Pick the LTS version.</li>
+      <li>Open Terminal on Mac or Linux and run this. It downloads the one-file helper and starts it:
+        <div class="cmd"><code id="cmd1">curl -fsSLO https://pavansai11.github.io/torrent-stream-player/helper.mjs &amp;&amp; node helper.mjs</code><button type="button" class="ghost" data-copy="cmd1">Copy</button></div>
+        On Windows, open PowerShell and run this instead:
+        <div class="cmd"><code id="cmd3">iwr https://pavansai11.github.io/torrent-stream-player/helper.mjs -OutFile helper.mjs -UseBasicParsing; node helper.mjs</code><button type="button" class="ghost" data-copy="cmd3">Copy</button></div>
+        <small>Or <a href="helper.mjs" download>download helper.mjs</a> yourself and run <code>node helper.mjs</code> in the folder you saved it to. Next time, just run <code>node helper.mjs</code> from that folder again.</small>
+      </li>
+      <li>Keep that window open and reload this page. The dot at the top turns green. If your browser asks to let this site reach apps on your device, choose Allow. If it still doesn't connect (Safari blocks this), open <a href="http://localhost:8888">http://localhost:8888</a> instead.</li>
+      <li>To watch on your phone or TV, stop the helper with Ctrl+C and start it again with <code>--lan</code>:
+        <div class="cmd"><code id="cmd2">node helper.mjs --lan</code><button type="button" class="ghost" data-copy="cmd2">Copy</button></div>
+        <small>It prints an address like http://192.168.1.20:8888. Open that on the phone while it's on the same Wi-Fi as the computer. If your computer asks whether Node.js may accept connections, choose Allow.</small>
+      </li>
+    </ol>
+    <p class="note" style="margin-top:6px">The helper saves pieces to a temporary folder and deletes them when you press Stop or close the helper, so keep enough free disk space for the file you watch. MP4 plays everywhere. MKV plays in Chrome and Edge when it uses common codecs; if a file won't play, use Copy link for VLC and open it in VLC (Media → Open Network Stream). Only stream content you have the right to watch.</p>
+  </section>
+
+  <p class="note">Without the helper, browsers can only connect to WebRTC peers (other WebTorrent users, or torrents with a web seed), so many torrents load slowly or not at all.</p>
 </main>
 
 <script src="webtorrent.min.js"></script>
@@ -108,93 +142,134 @@ a{color:var(--acc)}
   const SAMPLE = 'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=wss%3A%2F%2Ftracker.btorrent.xyz&tr=wss%3A%2F%2Ftracker.openwebtorrent.com&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F&xs=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fsintel.torrent'
   const PLAYABLE = /\.(mp4|m4v|webm|mkv|mov|ogv|ogg|mp3|m4a|wav|flac|aac|opus)$/i
   const VIDEO = /\.(mp4|m4v|webm|mkv|mov|ogv)$/i
+  const HELPERS = ['http://127.0.0.1:8888', 'http://localhost:8888']
 
-  const client = new WebTorrent({ maxConns: 100 })
-  let torrent = null, timer = null, worker = false
+  let client = null, torrent = null, timer = null, worker = false
+  let helper = null, hHash = null, hRendered = false, hStream = null, hMagnet = ''
 
   const msg = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : '' }
   const size = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++ } return (i ? b.toFixed(1) : Math.round(b)) + ' ' + u[i] }
   const time = s => { if (!isFinite(s) || s <= 0) return '–'; s = Math.round(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60; return h ? h + 'h ' + m + 'm' : m ? m + 'm ' + x + 's' : x + 's' }
+  const empty = () => ({ progress: 0, numPeers: 0, downloadSpeed: 0, uploadSpeed: 0, downloaded: 0, timeRemaining: 0, done: false })
 
-  client.on('error', e => msg('Error: ' + (e.message || e), true))
+  function setMode () {
+    $('mode').classList.toggle('on', helper !== null)
+    $('modeText').textContent = helper !== null ? 'Helper connected: reaches all peers' : 'Browser only: web peers only. Get the helper below for other torrents.'
+  }
 
-  // Service worker gives native streaming with seeking; MediaSource rendering is the fallback.
-  const ready = ('serviceWorker' in navigator && location.protocol !== 'file:')
-    ? navigator.serviceWorker.register('sw.min.js', { scope: './' }).then(reg => {
-        const w = reg.active || reg.waiting || reg.installing
-        return w.state === 'activated' ? w : new Promise(res => w.addEventListener('statechange', () => w.state === 'activated' && res(w)))
-      }).then(w => { client.loadWorker(w); worker = true }).catch(e => { console.warn('Service worker unavailable', e) })
-    : Promise.resolve()
+  // ---- Find the helper ----
+  async function probe (base) {
+    try {
+      const r = await fetch(base + '/api/ping', { cache: 'no-store', signal: AbortSignal.timeout(1500) })
+      const j = await r.json()
+      return j && j.app === 'torrent-stream-helper'
+    } catch (e) { return false }
+  }
+  async function findHelper () {
+    if (location.protocol === 'http:' && await probe('')) return ''
+    for (const b of HELPERS) if (await probe(b)) return b
+    return null
+  }
+  const api = (p, o) => fetch(helper + p, o).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j })
+  const absBase = () => helper === '' ? location.origin : helper
 
-  function stop () {
-    clearInterval(timer)
-    if (torrent) { try { torrent.destroy() } catch (e) {} }
-    torrent = null
+  // ---- Browser-only engine (WebTorrent in the page) ----
+  let ready = null
+  function browserEngine () {
+    if (client) return ready
+    client = new WebTorrent({ maxConns: 100 })
+    client.on('error', e => msg('Error: ' + (e.message || e), true))
+    ready = ('serviceWorker' in navigator && location.protocol !== 'file:')
+      ? navigator.serviceWorker.register('sw.min.js', { scope: './' }).then(reg => {
+          const w = reg.active || reg.waiting || reg.installing
+          return w.state === 'activated' ? w : new Promise(res => w.addEventListener('statechange', () => w.state === 'activated' && res(w)))
+        }).then(w => { client.loadWorker(w); worker = true }).catch(e => { console.warn('Service worker unavailable', e) })
+      : Promise.resolve()
+    return ready
+  }
+
+  function show (t) {
+    t = t || empty()
+    $('prog').style.width = (t.progress * 100) + '%'
+    $('pct').textContent = (t.progress * 100).toFixed(1) + '%'
+    $('peers').textContent = t.numPeers
+    $('down').textContent = size(t.downloadSpeed) + '/s'
+    $('up').textContent = size(t.uploadSpeed) + '/s'
+    $('got').textContent = size(t.downloaded)
+    $('eta').textContent = t.done ? 'Done' : time(t.timeRemaining / 1000)
+  }
+
+  function resetView () {
+    clearInterval(timer); timer = null
     const v = $('video'); v.pause(); v.removeAttribute('src'); v.load()
     $('files').innerHTML = ''; $('name').textContent = 'Nothing yet'
     $('stop').disabled = $('share').disabled = true
+    $('vlc').hidden = true
     $('empty').hidden = false
     $('empty').textContent = 'Drop a .torrent file here, or paste a magnet link above.'
-    tick()
+    show()
   }
 
-  function tick () {
-    const t = torrent
-    $('prog').style.width = (t ? t.progress * 100 : 0) + '%'
-    $('pct').textContent = (t ? (t.progress * 100).toFixed(1) : 0) + '%'
-    $('peers').textContent = t ? t.numPeers : 0
-    $('down').textContent = size(t ? t.downloadSpeed : 0) + '/s'
-    $('up').textContent = size(t ? t.uploadSpeed : 0) + '/s'
-    $('got').textContent = size(t ? t.downloaded : 0)
-    $('eta').textContent = t && t.done ? 'Done' : time(t ? t.timeRemaining / 1000 : 0)
+  function stop () {
+    if (torrent) { try { torrent.destroy() } catch (e) {} }
+    torrent = null
+    if (hHash && helper !== null) api('/api/t/' + hHash, { method: 'DELETE' }).catch(() => {})
+    hHash = null; hRendered = false; hStream = null
+    resetView()
   }
 
+  function renderFiles (files, onPlay) {
+    $('files').innerHTML = ''
+    const list = files.filter(f => PLAYABLE.test(f.name)).sort((a, b) => b.length - a.length)
+    for (const f of list) {
+      const li = document.createElement('li'), b = document.createElement('button')
+      b.type = 'button'; b.dataset.i = f.i
+      const n = document.createElement('span'); n.textContent = f.name
+      const s = document.createElement('small'); s.textContent = size(f.length)
+      b.append(n, s); li.append(b); $('files').append(li)
+      b.addEventListener('click', () => onPlay(f.i))
+    }
+    return list
+  }
+  const mark = i => { for (const b of $('files').querySelectorAll('button')) b.classList.toggle('on', +b.dataset.i === i) }
+
+  // ---- Start ----
   async function start (id) {
-    await ready
     stop()
-    msg('Connecting to peers…')
-    $('empty').textContent = 'Fetching torrent info…'
     $('stop').disabled = false
-    const opts = { announce: TRACKERS }
+    $('empty').textContent = 'Fetching torrent info…'
+    if (helper !== null) return startHelper(id)
+    await browserEngine()
+    msg('Connecting to peers…')
     try {
-      torrent = client.add(id, opts)
+      torrent = client.add(id, { announce: TRACKERS })
     } catch (e) { msg('Could not add this torrent: ' + e.message, true); return }
-    torrent.on('error', e => msg('Error: ' + (e.message || e), true))
-    torrent.on('warning', e => console.warn(e))
-    timer = setInterval(tick, 1000)
-    torrent.on('metadata', () => msg('Got torrent info, finding peers…'))
-    torrent.on('ready', () => onReady(torrent))
-    torrent.on('done', () => { msg('Download complete.'); tick() })
+    const t = torrent
+    t.on('error', e => msg('Error: ' + (e.message || e), true))
+    t.on('warning', e => console.warn(e))
+    timer = setInterval(() => show(t), 1000)
+    t.on('metadata', () => msg('Got torrent info, finding peers…'))
+    t.on('ready', () => onReady(t))
+    t.on('done', () => { msg('Download complete.'); show(t) })
+    setTimeout(() => { if (torrent === t && !t.ready && t.numPeers === 0) msg('No web peers found yet. This torrent probably needs the helper (see below).', true) }, 20000)
   }
 
   function onReady (t) {
     if (t !== torrent) return
     $('name').textContent = t.name
     $('share').disabled = false
-    const files = t.files.map((f, i) => ({ f, i })).filter(x => PLAYABLE.test(x.f.name))
-    $('files').innerHTML = ''
-    if (!files.length) { msg('No playable video or audio file in this torrent.', true); $('empty').textContent = 'Nothing playable here.'; return }
-    files.sort((a, b) => b.f.length - a.f.length)
-    for (const { f, i } of files) {
-      const li = document.createElement('li'), b = document.createElement('button')
-      b.type = 'button'; b.dataset.i = i
-      const n = document.createElement('span'); n.textContent = f.name
-      const s = document.createElement('small'); s.textContent = size(f.length)
-      b.append(n, s); li.append(b); $('files').append(li)
-      b.addEventListener('click', () => play(t, i))
-    }
-    // Only fetch what is watched: deselect everything, then play the biggest video.
+    const list = renderFiles(t.files.map((f, i) => ({ i, name: f.name, length: f.length })), i => play(t, i))
+    if (!list.length) { msg('No playable video or audio file in this torrent.', true); $('empty').textContent = 'Nothing playable here.'; return }
     t.files.forEach(f => f.deselect())
     t.deselect(0, t.pieces.length - 1, false)
-    const best = files.find(x => VIDEO.test(x.f.name)) || files[0]
-    play(t, best.i)
+    play(t, (list.find(f => VIDEO.test(f.name)) || list[0]).i)
   }
 
   function play (t, i) {
     const f = t.files[i], v = $('video')
     t.files.forEach((x, j) => j !== i && x.deselect())
     f.select()
-    for (const b of $('files').querySelectorAll('button')) b.classList.toggle('on', +b.dataset.i === i)
+    mark(i)
     $('empty').hidden = true
     msg('Streaming ' + f.name + (worker ? '' : ' (compatibility mode)'))
     if (worker && navigator.serviceWorker.controller) {
@@ -205,9 +280,65 @@ a{color:var(--acc)}
     }
   }
 
+  // ---- Helper engine ----
+  async function startHelper (id) {
+    msg('Sending to the helper…')
+    let info
+    try {
+      info = await api('/api/add', { method: 'POST', headers: { 'Content-Type': typeof id === 'string' ? 'text/plain' : 'application/x-bittorrent' }, body: id })
+    } catch (e) {
+      msg('The helper could not add this: ' + e.message, true)
+      if (!(await probe(helper))) { helper = null; setMode() }
+      return
+    }
+    hHash = info.infoHash
+    hMagnet = typeof id === 'string' && /^magnet:/i.test(id) ? id : (info.magnetURI || '')
+    msg('Finding peers and fetching torrent info…')
+    const hash = hHash
+    const poll = async () => {
+      if (hHash !== hash) return
+      try {
+        const s = await api('/api/t/' + hash)
+        if (hHash !== hash) return
+        show(s)
+        if (s.ready && !hRendered) onHelperReady(s)
+        else if (!s.ready) msg(s.numPeers ? 'Connected to ' + s.numPeers + ' peers, fetching torrent info…' : 'Finding peers…')
+      } catch (e) { msg('Lost contact with the helper. Is it still running?', true) }
+    }
+    timer = setInterval(poll, 1000)
+    poll()
+  }
+
+  function onHelperReady (s) {
+    hRendered = true
+    $('name').textContent = s.name
+    $('share').disabled = !hMagnet
+    const list = renderFiles(s.files, i => playHelper(i, s.files))
+    if (!list.length) { msg('No playable video or audio file in this torrent.', true); $('empty').textContent = 'Nothing playable here.'; return }
+    playHelper((list.find(f => VIDEO.test(f.name)) || list[0]).i, s.files)
+  }
+
+  async function playHelper (i, files) {
+    const hash = hHash, f = files.find(x => x.i === i)
+    try { await api('/api/t/' + hash + '/select/' + i, { method: 'POST' }) } catch (e) { msg('Could not select that file: ' + e.message, true); return }
+    if (hHash !== hash) return
+    mark(i)
+    hStream = absBase() + '/stream/' + hash + '/' + i + '/' + encodeURIComponent(f.name)
+    const v = $('video')
+    $('empty').hidden = true
+    v.src = hStream
+    v.play().catch(() => {})
+    $('vlc').hidden = false
+    msg('Streaming ' + f.name + ' through the helper')
+  }
+
   $('video').addEventListener('error', () => {
-    if (torrent) msg('Your browser can\'t play this file format (try an MP4 or WebM file).', true)
+    if (torrent || hHash) msg('Your browser can\'t play this file format.' + (hHash ? ' Use Copy link for VLC and open it in VLC.' : ' Try an MP4 or WebM file.'), true)
   })
+
+  async function copy (text, done) {
+    try { await navigator.clipboard.writeText(text); msg(done) } catch (e) { msg(text) }
+  }
 
   $('f').addEventListener('submit', e => {
     e.preventDefault()
@@ -219,11 +350,12 @@ a{color:var(--acc)}
   $('file').addEventListener('change', e => { const file = e.target.files[0]; if (file) { $('magnet').value = ''; start(file) } e.target.value = '' })
   $('sample').addEventListener('click', () => { $('magnet').value = SAMPLE; start(SAMPLE) })
   $('stop').addEventListener('click', () => { stop(); msg('Stopped.') })
-  $('share').addEventListener('click', async () => {
-    if (!torrent) return
-    const link = location.href.split('#')[0] + '#' + torrent.magnetURI
-    try { await navigator.clipboard.writeText(link); msg('Share link copied.') } catch (e) { msg(link) }
+  $('share').addEventListener('click', () => {
+    const m = torrent ? torrent.magnetURI : hMagnet
+    if (m) copy(location.href.split('#')[0] + '#' + m, 'Share link copied.')
   })
+  $('vlc').addEventListener('click', () => hStream && copy(hStream, 'Link copied. In VLC choose Media → Open Network Stream and paste it.'))
+  for (const b of document.querySelectorAll('[data-copy]')) b.addEventListener('click', () => copy($(b.dataset.copy).textContent, 'Command copied.'))
 
   const stage = $('stage')
   stage.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop') })
@@ -235,10 +367,16 @@ a{color:var(--acc)}
     else { const t = e.dataTransfer.getData('text'); if (t) { $('magnet').value = t; start(t.trim()) } }
   })
 
-  // A magnet link after # in the address opens straight away, so links can be shared.
-  const fromHash = decodeURIComponent(location.hash.slice(1))
-  if (/^magnet:\?/i.test(fromHash)) { $('magnet').value = fromHash; start(fromHash) }
-  tick()
+  show()
+  findHelper().then(h => {
+    helper = h
+    setMode()
+    // A magnet link after # in the address opens straight away, so links can be shared.
+    const fromHash = decodeURIComponent(location.hash.slice(1))
+    if (/^magnet:\?/i.test(fromHash)) { $('magnet').value = fromHash; start(fromHash) }
+  })
+  // Notice a helper started after the page was opened.
+  setInterval(async () => { if (helper === null && !torrent && !hHash) { const h = await findHelper(); if (h !== null) { helper = h; setMode(); msg('Helper connected.') } } }, 5000)
 }
 </script>
 </body>
