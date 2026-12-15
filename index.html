@@ -68,6 +68,9 @@ a{color:var(--acc)}
 .pick select{font:inherit;font-size:14px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 10px;max-width:220px}
 .tools[hidden],.pick[hidden],label.btn[hidden]{display:none}
 #hint{font-size:13px;color:var(--mute);margin:6px 0 0}
+.seek{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.seek input{flex:1;accent-color:var(--acc);min-height:32px}
+.seek[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -90,6 +93,7 @@ a{color:var(--acc)}
         <video id="video" controls playsinline preload="auto"></video>
         <div class="empty" id="empty">Drop a .torrent file here, or paste a magnet link above.</div>
       </div>
+      <div class="seek" id="seekRow" hidden><span id="tNow">0:00</span><input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Skip to"><span id="tEnd">0:00</span></div>
       <div class="tools row" id="tools" hidden>
         <button id="prev" type="button" class="ghost" hidden>Previous</button>
         <button id="next" type="button" class="ghost" hidden>Next episode</button>
@@ -132,6 +136,15 @@ a{color:var(--acc)}
         <div class="cmd"><code id="cmd3">iwr https://pavansai11.github.io/torrent-stream-player/helper.mjs -OutFile helper.mjs -UseBasicParsing; node helper.mjs</code><button type="button" class="ghost" data-copy="cmd3">Copy</button></div>
         <small>Or <a href="helper.mjs" download>download helper.mjs</a> yourself and run <code>node helper.mjs</code> in the folder you saved it to. Next time, just run <code>node helper.mjs</code> from that folder again.</small>
       </li>
+      <li>If a video plays with no sound, its sound is in a format browsers can't play (AC3, E-AC3 or DTS, common in MKV files). Install the free ffmpeg tool once, then stop the helper with Ctrl+C and start it again. The helper then converts the sound and lets you pick between the audio tracks inside the file.
+        <small>Mac (needs <a href="https://brew.sh/">Homebrew</a>):</small>
+        <div class="cmd"><code id="cmd6">brew install ffmpeg</code><button type="button" class="ghost" data-copy="cmd6">Copy</button></div>
+        <small>Windows (then open a new PowerShell window):</small>
+        <div class="cmd"><code id="cmd7">winget install --id Gyan.FFmpeg -e</code><button type="button" class="ghost" data-copy="cmd7">Copy</button></div>
+        <small>Linux (Ubuntu or Debian):</small>
+        <div class="cmd"><code id="cmd8">sudo apt install -y ffmpeg</code><button type="button" class="ghost" data-copy="cmd8">Copy</button></div>
+        <small>The helper's window says "Sound fix: on" when it finds ffmpeg.</small>
+      </li>
       <li>Keep that window open and reload this page. The dot at the top turns green. If your browser asks to let this site reach apps on your device, choose Allow. If it still doesn't connect (Safari blocks this), open <a href="http://localhost:8888">http://localhost:8888</a> instead.</li>
       <li>To watch on your phone or TV, stop the helper with Ctrl+C and start it again with <code>--lan</code>:
         <div class="cmd"><code id="cmd2">node helper.mjs --lan</code><button type="button" class="ghost" data-copy="cmd2">Copy</button></div>
@@ -141,8 +154,8 @@ a{color:var(--acc)}
     <h3>On an Android phone, without a computer</h3>
     <ol>
       <li>Install the free Termux app from F-Droid or Google Play, and open it.</li>
-      <li>Install Node.js (one time):
-        <div class="cmd"><code id="cmd4">pkg update -y &amp;&amp; pkg install -y nodejs-lts curl</code><button type="button" class="ghost" data-copy="cmd4">Copy</button></div>
+      <li>Install Node.js and ffmpeg (one time; ffmpeg fixes videos with no sound):
+        <div class="cmd"><code id="cmd4">pkg update -y &amp;&amp; pkg install -y nodejs-lts curl ffmpeg</code><button type="button" class="ghost" data-copy="cmd4">Copy</button></div>
       </li>
       <li>Download and start the helper:
         <div class="cmd"><code id="cmd5">curl -fsSLO https://pavansai11.github.io/torrent-stream-player/helper.mjs &amp;&amp; node helper.mjs</code><button type="button" class="ghost" data-copy="cmd5">Copy</button></div>
@@ -177,7 +190,8 @@ a{color:var(--acc)}
   const stem = n => n.replace(/\.[^.]+$/, '').toLowerCase()
 
   let allFiles = [], media = [], current = -1
-  let subPref = null, audPref = null, localSubs = []
+  let subPref = null, audPref = null, audLang = null, localSubs = []
+  let hFF = false, meta = null, fx = null, soundNote = '', soundChecked = false
 
   let client = null, torrent = null, timer = null, worker = false
   let helper = null, hHash = null, hRendered = false, hStream = null, hMagnet = ''
@@ -197,7 +211,8 @@ a{color:var(--acc)}
     try {
       const r = await fetch(base + '/api/ping', { cache: 'no-store', signal: AbortSignal.timeout(1500) })
       const j = await r.json()
-      return j && j.app === 'torrent-stream-helper'
+      if (j && j.app === 'torrent-stream-helper') { hFF = !!j.ffmpeg; return true }
+      return false
     } catch (e) { return false }
   }
   async function findHelper () {
@@ -241,6 +256,7 @@ a{color:var(--acc)}
     $('stop').disabled = $('share').disabled = true
     $('vlc').hidden = true
     clearTracks(); localSubs = []; useAudio('')
+    fx = null; meta = null; $('seekRow').hidden = true
     allFiles = []; media = []; current = -1
     $('tools').hidden = true; $('hint').hidden = true
     $('empty').hidden = false
@@ -368,11 +384,72 @@ a{color:var(--acc)}
     hStream = absBase() + '/stream/' + hash + '/' + i + '/' + encodeURIComponent(f.name)
     const v = $('video')
     $('empty').hidden = true
+    fx = null; meta = null; $('seekRow').hidden = true
     v.src = hStream
     v.play().catch(() => {})
     $('vlc').hidden = false
     msg('Streaming ' + f.name + ' through the helper')
     afterPlay(i)
+    if (hFF && VIDEO.test(f.name)) checkSound(hash, i)
+  }
+
+  // ---- Sound fix: the helper converts sound browsers can't play (needs ffmpeg) ----
+  const clock = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0') }
+  const realTime = () => (fx ? fx.t0 : 0) + $('video').currentTime
+  const defaultTrack = m => { const d = m.audio.findIndex(a => a.default); return d >= 0 ? d : 0 }
+  const needsFix = (m, a) => !m.audio[a].safe || a !== defaultTrack(m) || (m.video && !m.video.copy)
+
+  async function checkSound (hash, i) {
+    let m
+    try { m = await api('/api/t/' + hash + '/probe/' + i) } catch (e) { return }
+    if (hHash !== hash || current !== i || !m.audio.length) return
+    meta = m
+    let a = defaultTrack(m)
+    if (audLang) { const k = m.audio.findIndex(x => (x.language || x.title) === audLang); if (k >= 0) a = k }
+    if (needsFix(m, a)) playFixed(realTime(), a)
+    else fillAudio()
+  }
+
+  function playFixed (at, a) {
+    const v = $('video'), f = allFiles.find(x => x.i === current)
+    at = Math.max(0, Math.min(at, meta.duration ? meta.duration - 1 : at))
+    fx = { t0: at, a }
+    v.src = absBase() + '/fix/' + hHash + '/' + current + '/' + encodeURIComponent(stem(f.name)) + '.mp4?t=' + at.toFixed(1) + '&a=' + a
+    v.play().catch(() => {})
+    $('seekRow').hidden = !meta.duration
+    $('tEnd').textContent = clock(meta.duration)
+    soundNote = !meta.audio[a].safe ? 'The sound is converted so your browser can play it. Use the bar under the video to skip ahead.' : 'Use the bar under the video to skip ahead.'
+    setHint(); reloadSubs(); fillAudio()
+  }
+
+  function playDirect (at) {
+    const v = $('video')
+    fx = null
+    v.src = hStream
+    v.addEventListener('loadedmetadata', () => { v.currentTime = at }, { once: true })
+    v.play().catch(() => {})
+    $('seekRow').hidden = true
+    soundNote = ''; setHint(); reloadSubs()
+  }
+
+  {
+    const sk = $('seek'), v = $('video')
+    let drag = false
+    sk.addEventListener('input', () => { drag = true; if (meta) $('tNow').textContent = clock(sk.value / 1000 * meta.duration) })
+    sk.addEventListener('change', () => { drag = false; if (fx && meta) playFixed(sk.value / 1000 * meta.duration, fx.a) })
+    v.addEventListener('timeupdate', () => {
+      if (fx && meta && meta.duration && !drag) { const t = realTime(); sk.value = Math.round(t / meta.duration * 1000); $('tNow').textContent = clock(t) }
+      // No sound decoded after a few seconds usually means a sound format the browser can't play.
+      if (!soundChecked && v.currentTime > 5 && !fx && !extOn && 'webkitAudioDecodedByteCount' in v) {
+        soundChecked = true
+        const f = allFiles.find(x => x.i === current)
+        if (v.webkitAudioDecodedByteCount === 0 && f && VIDEO.test(f.name) && !(helper !== null && hFF)) {
+          soundNote = 'No sound? This file\'s sound is probably in a format browsers can\'t play (like AC3 or DTS). ' +
+            (helper !== null ? 'Install ffmpeg and restart the helper to fix it (steps below), or use Copy link for VLC.' : 'Run the helper with ffmpeg to fix it (steps below).')
+          setHint()
+        }
+      }
+    })
   }
 
   // ---- Episodes, subtitles and audio ----
@@ -425,9 +502,25 @@ a{color:var(--acc)}
   }
 
   const loaded = new Map()  // option value -> <track>
-  function clearTracks () {
+  const rawSubs = new Map() // option value -> WebVTT text
+  // While the sound fix restarts the video at a later point, subtitle times move by the same amount.
+  function shiftVtt (s, off) {
+    if (!off) return s
+    const sec = t => { const p = t.split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1] }
+    const fmt = x => { x = Math.max(0, x); const h = Math.floor(x / 3600), m = Math.floor(x % 3600 / 60), r = (x % 60).toFixed(3).padStart(6, '0'); return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + r }
+    return s.split(/\n\n+/).filter(b => {
+      const m = /([\d:.]+)\s*-->\s*([\d:.]+)/.exec(b)
+      return !m || sec(m[2]) - off > 0
+    }).map(b => b.replace(/([\d:.]+)(\s*-->\s*)([\d:.]+)/, (_, a, arr, c) => fmt(sec(a) - off) + arr + fmt(sec(c) - off))).join('\n\n')
+  }
+  function reloadSubs () {
     for (const t of loaded.values()) { URL.revokeObjectURL(t.src); t.remove() }
     loaded.clear()
+    if ($('cc').value) useSubs($('cc').value)
+  }
+  function clearTracks () {
+    for (const t of loaded.values()) { URL.revokeObjectURL(t.src); t.remove() }
+    loaded.clear(); rawSubs.clear()
     const cc = $('cc'); cc.length = 1; cc.value = ''
   }
   function addOption (sel, value, label) { const o = document.createElement('option'); o.value = value; o.textContent = label; sel.append(o) }
@@ -439,10 +532,11 @@ a{color:var(--acc)}
     let el = loaded.get(value)
     if (!el) {
       try {
-        const buf = value.startsWith('l:') ? localSubs[+value.slice(2)].buf : await readFile(+value.slice(2))
+        if (!rawSubs.has(value)) rawSubs.set(value, toVtt(value.startsWith('l:') ? localSubs[+value.slice(2)].buf : await readFile(+value.slice(2))))
+        if (loaded.get(value)) return useSubs(value)
         el = document.createElement('track')
         el.kind = 'subtitles'; el.label = $('cc').selectedOptions[0].textContent
-        el.src = URL.createObjectURL(new Blob([toVtt(buf)], { type: 'text/vtt' }))
+        el.src = URL.createObjectURL(new Blob([shiftVtt(rawSubs.get(value), fx ? fx.t0 : 0)], { type: 'text/vtt' }))
         v.append(el); loaded.set(value, el)
       } catch (e) { msg('Could not load those subtitles: ' + (e.message || e), true); return }
     }
@@ -456,6 +550,12 @@ a{color:var(--acc)}
     const v = $('video')
     if (extOn) { extOn = false; ext.pause(); ext.removeAttribute('src'); ext.load(); v.muted = false }
     if (!value) return
+    if (value.startsWith('k:')) {
+      const a = +value.slice(2)
+      if (fx && fx.a === a) return
+      if (fx || needsFix(meta, a)) { needsFix(meta, a) ? playFixed(realTime(), a) : playDirect(realTime()) }
+      return
+    }
     if (value.startsWith('e:')) { const k = +value.slice(2); for (let n = 0; n < v.audioTracks.length; n++) v.audioTracks[n].enabled = n === k; return }
     const j = +value.slice(2)
     if (helper !== null && hHash) ext.src = fileUrl(j)
@@ -465,7 +565,7 @@ a{color:var(--acc)}
       else { msg('Separate audio files need the helper or a browser with service workers.', true); $('aud').value = ''; return }
     }
     extOn = true; v.muted = true
-    ext.volume = v.volume; ext.playbackRate = v.playbackRate; ext.currentTime = v.currentTime
+    ext.volume = v.volume; ext.playbackRate = v.playbackRate; ext.currentTime = realTime()
     if (!v.paused) ext.play().catch(() => {})
   }
   {
@@ -473,12 +573,13 @@ a{color:var(--acc)}
     v.addEventListener('play', () => extOn && ext.play().catch(() => {}))
     v.addEventListener('playing', () => extOn && ext.play().catch(() => {}))
     for (const ev of ['pause', 'waiting']) v.addEventListener(ev, () => extOn && ext.pause())
-    v.addEventListener('seeked', () => { if (extOn) ext.currentTime = v.currentTime })
+    v.addEventListener('seeked', () => { if (extOn) ext.currentTime = realTime() })
     v.addEventListener('ratechange', () => { ext.playbackRate = v.playbackRate })
     v.addEventListener('volumechange', () => { if (extOn) { ext.volume = v.volume; if (!v.muted) v.muted = true } })
-    setInterval(() => { if (extOn && !v.paused && Math.abs(ext.currentTime - v.currentTime) > 0.3) ext.currentTime = v.currentTime }, 1000)
+    setInterval(() => { if (extOn && !v.paused && Math.abs(ext.currentTime - realTime()) > 0.3) ext.currentTime = realTime() }, 1000)
     v.addEventListener('loadedmetadata', fillAudio)
     v.addEventListener('ended', () => {
+      if (fx && meta && meta.duration && realTime() < meta.duration - 30) return  // the conversion stopped early, not the episode
       const n = step(1)
       if (n) { msg('Playing the next episode: ' + n.name); playIndex(n.i) }
     })
@@ -489,15 +590,28 @@ a{color:var(--acc)}
     if (!f) return
     aud.length = 0
     const opts = []
-    if (v.audioTracks && v.audioTracks.length > 1) {
+    if (meta && meta.audio.length) {
+      const langName = c => { try { return c && c !== 'und' ? (new Intl.DisplayNames(['en'], { type: 'language' }).of(c) || c) : '' } catch (e) { return c.toUpperCase() } }
+      const ch = n => n === 6 ? ' 5.1' : n === 8 ? ' 7.1' : n === 2 ? ' stereo' : ''
+      if (meta.audio.length === 1) opts.push(['k:0', 'Built in'])
+      else meta.audio.forEach((a, n) => opts.push(['k:' + n, (a.title || langName(a.language) || 'Track ' + (n + 1)) + ' (' + a.codec.toUpperCase() + ch(a.channels) + ')']))
+    } else if (v.audioTracks && v.audioTracks.length > 1) {
       for (let n = 0; n < v.audioTracks.length; n++) { const a = v.audioTracks[n]; opts.push(['e:' + n, a.label || a.language || 'Track ' + (n + 1)]) }
     } else opts.push(['', 'Built in'])
     if (VIDEO.test(f.name)) for (const x of extrasFor(f, EXTRA_AUDIO)) opts.push(['x:' + x.f.i, x.label])
     for (const [val, label] of opts) addOption(aud, val, label)
     $('audWrap').hidden = opts.length < 2
+    if (meta && meta.audio.length) { aud.value = 'k:' + (fx ? fx.a : defaultTrack(meta)); if (extOn) aud.value = [...aud.options].find(o => o.value.startsWith('x:') && ext.src.includes('/' + o.value.slice(2) + '/'))?.value || aud.value; return }
     const pref = audPref && opts.find(o => o[1] === audPref)
     aud.value = opts.find(o => o[0].startsWith('e:') && v.audioTracks[+o[0].slice(2)].enabled) ? opts.find(o => o[0].startsWith('e:') && v.audioTracks[+o[0].slice(2)].enabled)[0] : opts[0][0]
     if (pref && pref[0] !== aud.value) { aud.value = pref[0]; useAudio(pref[0]) }
+  }
+
+  function setHint () {
+    const f = allFiles.find(x => x.i === current), hint = []
+    if (f && /\.mkv$/i.test(f.name)) hint.push(helper !== null && hFF ? 'Subtitles built into an MKV file don\'t show in browsers. Use Copy link for VLC to get them.' : 'Subtitles and extra audio built into an MKV file don\'t show in browsers.' + (helper !== null ? ' Use Copy link for VLC to get them.' : ''))
+    if (soundNote) hint.push(soundNote)
+    $('hint').textContent = hint.join(' '); $('hint').hidden = !hint.length
   }
 
   function afterPlay (i) {
@@ -514,9 +628,8 @@ a{color:var(--acc)}
     localSubs.forEach((x, k) => addOption(cc, 'l:' + k, x.label))
     $('audWrap').hidden = true
     if (l.length > 1) msg((VIDEO.test(f.name) ? 'Episode ' : 'Track ') + (l.findIndex(x => x.i === i) + 1) + ' of ' + l.length + ': ' + f.name)
-    const hint = []
-    if (/\.mkv$/i.test(f.name)) hint.push('Subtitles and extra audio built into an MKV file don\'t show in browsers.' + (helper !== null ? ' Use Copy link for VLC to get them.' : ''))
-    $('hint').textContent = hint.join(' '); $('hint').hidden = !hint.length
+    soundNote = ''; soundChecked = false
+    setHint()
     // Keep the subtitle language you picked for the next episode.
     if (subPref) {
       const o = [...cc.options].find(o => o.value && o.textContent === subPref) || (subPref !== 'off' && [...cc.options].find(o => o.value.startsWith('f:')))
@@ -525,7 +638,13 @@ a{color:var(--acc)}
   }
 
   $('cc').addEventListener('change', e => { subPref = e.target.value ? e.target.selectedOptions[0].textContent : null; useSubs(e.target.value) })
-  $('aud').addEventListener('change', e => { audPref = e.target.selectedOptions[0].textContent; useAudio(e.target.value) })
+  $('aud').addEventListener('change', e => {
+    const val = e.target.value
+    audPref = e.target.selectedOptions[0].textContent
+    if (val.startsWith('k:') && meta) { const a = meta.audio[+val.slice(2)]; audLang = a.language || a.title || null }
+    if (extOn && !val.startsWith('x:')) useAudio('')
+    useAudio(val)
+  })
   $('prev').addEventListener('click', () => { const p = step(-1); if (p) playIndex(p.i) })
   $('next').addEventListener('click', () => { const n = step(1); if (n) playIndex(n.i) })
   $('subFile').addEventListener('change', async e => {

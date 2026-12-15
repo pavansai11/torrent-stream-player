@@ -22,7 +22,9 @@ curl -fsSLO https://pavansai11.github.io/torrent-stream-player/helper.mjs && nod
 iwr https://pavansai11.github.io/torrent-stream-player/helper.mjs -OutFile helper.mjs -UseBasicParsing; node helper.mjs
 ```
 
-On an Android phone without a computer, install the Termux app, run `pkg update -y && pkg install -y nodejs-lts curl`, then the Mac/Linux command above, and open `http://localhost:8888` in Chrome on the phone. iPhones can't run the helper.
+On an Android phone without a computer, install the Termux app, run `pkg update -y && pkg install -y nodejs-lts curl ffmpeg`, then the Mac/Linux command above, and open `http://localhost:8888` in Chrome on the phone. iPhones can't run the helper.
+
+If a video plays with no sound, its sound is probably AC3, E-AC3 or DTS, which browsers can't play. Install ffmpeg (`brew install ffmpeg`, `winget install --id Gyan.FFmpeg -e` or `sudo apt install -y ffmpeg`) and restart the helper. It then converts the sound to AAC on the fly (the video is copied, not re-encoded), lists the audio tracks inside the file, and the page shows its own seek bar for these files. Use `--ffmpeg <path>` if ffmpeg isn't on your PATH.
 
 Options: `--lan` (also serve the player to phones and TVs on the same Wi-Fi), `--port 8888`, `--dir <folder>` for downloads (default: a temp folder), `--keep` to keep the data after you stop, `--allow-origin <url>` to let another copy of the page use it.
 

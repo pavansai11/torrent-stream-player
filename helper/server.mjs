@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
+import { spawn, spawnSync } from 'node:child_process'
 import WebTorrent from 'webtorrent'
 
 const VERSION = '1.0.0'
@@ -19,13 +20,16 @@ const opt = (name, def) => { const i = args.indexOf('--' + name); return i >= 0 
 if (flag('help') || flag('h')) {
   console.log(`Torrent stream helper ${VERSION}
 
-Usage: node helper.mjs [--lan] [--port 8888] [--dir <folder>] [--keep]
+Usage: node helper.mjs [--lan] [--port 8888] [--dir <folder>] [--keep] [--ffmpeg <path>]
 
   --lan     Also listen on your Wi-Fi network, so a phone or TV on the same
             network can open the player from this computer.
   --port    Port to listen on (default 8888).
   --dir     Folder for downloaded data (default: a temp folder).
   --keep    Keep downloaded data when a torrent is closed or the helper stops.
+  --ffmpeg  Path to ffmpeg, if it isn't found on its own. With ffmpeg installed,
+            the helper converts sound that browsers can't play (AC3, E-AC3,
+            DTS) and lets you pick between audio tracks inside the file.
   --allow-origin <url>  Let another web page (for example your own copy of the player) use the helper.`)
   process.exit(0)
 }
@@ -48,6 +52,83 @@ const MIME = {
   '.mka': 'audio/x-matroska', '.ac3': 'audio/ac3', '.eac3': 'audio/eac3',
   '.srt': 'text/plain; charset=utf-8', '.vtt': 'text/vtt; charset=utf-8',
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8'
+}
+
+// ---- Sound fix (optional, needs ffmpeg) ----
+const FFMPEG = opt('ffmpeg', process.env.FFMPEG || 'ffmpeg')
+const FFPROBE = opt('ffprobe', process.env.FFPROBE || (FFMPEG === 'ffmpeg' ? 'ffprobe' : path.join(path.dirname(FFMPEG), path.basename(FFMPEG).replace(/ffmpeg/i, 'ffprobe'))))
+const works = cmd => { try { return spawnSync(cmd, ['-version'], { stdio: 'ignore', timeout: 10000 }).status === 0 } catch (e) { return false } }
+const HAS_FFMPEG = works(FFMPEG) && works(FFPROBE)
+// Sound formats every browser plays. Anything else (AC3, E-AC3, DTS, TrueHD…) gets converted.
+const SAFE_AUDIO = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac'])
+const COPY_VIDEO = new Set(['h264', 'hevc', 'av1', 'vp9', 'vp8'])
+const probes = new Map()  // hash/i -> Promise of stream info
+let fixProc = null
+
+const localUrl = (hash, i) => `http://127.0.0.1:${PORT}/stream/${hash}/${i}/file`
+
+function probeFile (hash, i) {
+  const key = hash + '/' + i
+  if (!probes.has(key)) {
+    const p = new Promise((resolve, reject) => {
+      const pr = spawn(FFPROBE, ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', localUrl(hash, i)], { stdio: ['ignore', 'pipe', 'pipe'] })
+      let out = '', err = ''
+      pr.stdout.on('data', d => { out += d })
+      pr.stderr.on('data', d => { err += d })
+      const kill = setTimeout(() => pr.kill('SIGKILL'), 120000)
+      pr.on('error', e => { clearTimeout(kill); reject(e) })
+      pr.on('close', code => {
+        clearTimeout(kill)
+        if (code !== 0) return reject(new Error((err.trim().split('\n').pop()) || 'Could not read this file'))
+        try {
+          const j = JSON.parse(out), st = j.streams || []
+          const tag = (x, k) => (x.tags && (x.tags[k] || x.tags[k.toUpperCase()])) || ''
+          const v = st.find(x => x.codec_type === 'video' && !(x.disposition && x.disposition.attached_pic))
+          const audio = st.filter(x => x.codec_type === 'audio').map((x, n) => ({ n, codec: x.codec_name, channels: x.channels || 0, language: tag(x, 'language'), title: tag(x, 'title'), default: !!(x.disposition && x.disposition.default) }))
+          const subs = st.filter(x => x.codec_type === 'subtitle').map((x, n) => ({ n, codec: x.codec_name, language: tag(x, 'language'), title: tag(x, 'title') }))
+          resolve({
+            duration: Number(j.format && j.format.duration) || 0,
+            video: v ? { codec: v.codec_name, copy: COPY_VIDEO.has(v.codec_name) } : null,
+            audio: audio.map(a => ({ ...a, safe: SAFE_AUDIO.has(a.codec) })),
+            subs
+          })
+        } catch (e) { reject(e) }
+      })
+    })
+    p.catch(() => probes.delete(key))
+    probes.set(key, p)
+  }
+  return probes.get(key)
+}
+
+// Video is copied as is; only the sound is converted, so this is light on the CPU.
+async function serveFixed (req, res, hash, i, url) {
+  const t = Math.max(0, Number(url.searchParams.get('t')) || 0)
+  const a = Math.max(0, Math.floor(Number(url.searchParams.get('a')) || 0))
+  let meta
+  try { meta = await probeFile(hash, i) } catch (e) { return json(res, 500, { error: e.message }) }
+  if (!meta.audio[a]) return json(res, 404, { error: 'No such audio track' })
+  if (fixProc) { fixProc.kill('SIGKILL'); fixProc = null }
+  const argv = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-noaccurate_seek', '-ss', String(t), '-i', localUrl(hash, i)]
+  if (meta.video) argv.push('-map', '0:v:0')
+  argv.push('-map', '0:a:' + a)
+  if (meta.video) argv.push(...(meta.video.copy ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p']))
+  if (meta.video && meta.video.codec === 'hevc') argv.push('-tag:v', 'hvc1')
+  argv.push('-c:a', 'aac', '-ac', '2', '-b:a', '192k', '-sn', '-dn',
+    '-avoid_negative_ts', 'make_zero', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '2000000', 'pipe:1')
+  const proc = spawn(FFMPEG, argv, { stdio: ['ignore', 'pipe', 'pipe'] })
+  fixProc = proc
+  let err = ''
+  proc.stderr.on('data', d => { if (err.length < 4000) err += d })
+  proc.on('error', e => { if (!res.headersSent) json(res, 500, { error: e.message }); else res.destroy() })
+  proc.on('close', code => {
+    if (fixProc === proc) fixProc = null
+    if (code && code !== 255 && !res.writableEnded && err.trim()) console.error('Sound fix stopped:', err.trim().split('\n').pop())
+  })
+  res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' })
+  if (req.method === 'HEAD') { proc.kill('SIGKILL'); return res.end() }
+  res.on('close', () => proc.kill('SIGKILL'))
+  proc.stdout.pipe(res)
 }
 
 fs.mkdirSync(DIR, { recursive: true })
@@ -98,6 +179,8 @@ function selectOnly (t, i) {
 }
 
 function removeTorrent (t) {
+  for (const k of [...probes.keys()]) if (k.startsWith(t.infoHash)) probes.delete(k)
+  if (fixProc) { fixProc.kill('SIGKILL'); fixProc = null }
   return new Promise(resolve => t.destroy({ destroyStore: !KEEP }, () => resolve()))
 }
 
@@ -209,7 +292,15 @@ const server = http.createServer(async (req, res) => {
       return await streamFile(req, res, f)
     }
 
-    if (p === '/api/ping') return json(res, 200, { ok: true, app: 'torrent-stream-helper', version: VERSION, lan: LAN })
+    m = /^\/fix\/([a-f0-9]{40})\/(\d+)(?:\/.*)?$/.exec(p)
+    if (m && (req.method === 'GET' || req.method === 'HEAD')) {
+      if (!HAS_FFMPEG) return json(res, 501, { error: 'ffmpeg is not installed' })
+      const t = find(m[1])
+      if (!t || !t.ready || !t.files[Number(m[2])]) return json(res, 404, { error: 'Torrent not loaded' })
+      return await serveFixed(req, res, m[1], Number(m[2]), url)
+    }
+
+    if (p === '/api/ping') return json(res, 200, { ok: true, app: 'torrent-stream-helper', version: VERSION, lan: LAN, ffmpeg: HAS_FFMPEG })
 
     if (p.startsWith('/api/')) {
       if (!okOrigin) return json(res, 403, { error: 'This page is not allowed to use the helper' })
@@ -230,6 +321,14 @@ const server = http.createServer(async (req, res) => {
           if (!d || !(t = find(d[1]))) throw e
         }
         return json(res, 200, info(t))
+      }
+
+      m = /^\/api\/t\/([a-f0-9]{40})\/probe\/(\d+)$/.exec(p)
+      if (m && req.method === 'GET') {
+        if (!HAS_FFMPEG) return json(res, 501, { error: 'ffmpeg is not installed' })
+        const t = find(m[1])
+        if (!t || !t.ready || !t.files[Number(m[2])]) return json(res, 404, { error: 'Torrent not loaded' })
+        return json(res, 200, await probeFile(m[1], Number(m[2])))
       }
 
       m = /^\/api\/t\/([a-f0-9]{40})(?:\/(select)\/(\d+))?$/.exec(p)
@@ -280,6 +379,7 @@ server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
     if (!ips.length) console.log(`  On your phone or TV (same Wi-Fi): http://<this device's IP address>:${PORT} (find the IP in its Wi-Fi settings)`)
   }
   else console.log('  To watch on a phone on the same Wi-Fi, restart with --lan')
+  console.log(HAS_FFMPEG ? '  Sound fix: on (ffmpeg found). Sound browsers can\'t play gets converted.' : '  Sound fix: off. Install ffmpeg so files with AC3 or DTS sound play with audio.')
   console.log(`  Downloads go to ${DIR}${KEEP ? '' : ' (deleted when you close a torrent or stop the helper)'}`)
   console.log('Keep this window open while you watch. Press Ctrl+C to stop.\n')
 })
@@ -290,6 +390,7 @@ async function shutdown () {
   stopping = true
   console.log('\nStopping…')
   server.close()
+  if (fixProc) fixProc.kill('SIGKILL')
   await Promise.all([...client.torrents].map(removeTorrent))
   client.destroy(() => process.exit(0))
   setTimeout(() => process.exit(0), 3000).unref()
