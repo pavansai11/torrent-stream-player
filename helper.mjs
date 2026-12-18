@@ -143,7 +143,10 @@ button:disabled{opacity:.5;cursor:default}
 .stage{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;margin-top:16px}
 @media(max-width:900px){.stage{grid-template-columns:minmax(0,1fr)}}
 .screen{background:#000;border-radius:14px;aspect-ratio:16/9;position:relative;overflow:hidden;border:1px solid var(--line)}
-.screen video{width:100%;height:100%;display:block;background:#000}
+.screen video{width:100%;height:100%;display:block;background:#000;touch-action:manipulation}
+.jump{position:absolute;top:50%;transform:translateY(-50%);background:rgba(0,0,0,.55);color:#fff;font-weight:700;font-size:18px;border-radius:999px;padding:12px 18px;pointer-events:none;opacity:0;transition:opacity .25s}
+.jump.l{left:8%}.jump.r{right:8%}
+.jump.on{opacity:1;transition:none}
 .empty[hidden],button[hidden]{display:none}
 .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--mute);padding:20px}
 .drop .screen{outline:3px dashed var(--acc);outline-offset:-10px}
@@ -209,6 +212,7 @@ a{color:var(--acc)}
     <div>
       <div class="screen">
         <video id="video" controls playsinline preload="auto"></video>
+        <div class="jump" id="jump" aria-hidden="true"></div>
         <div class="empty" id="empty">Drop a .torrent file here, or paste a magnet link above.</div>
       </div>
       <div class="seek" id="seekRow" hidden><span id="tNow">0:00</span><input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Skip to"><span id="tEnd">0:00</span></div>
@@ -310,6 +314,7 @@ a{color:var(--acc)}
   let allFiles = [], media = [], current = -1
   let subPref = null, audPref = null, audLang = null, localSubs = []
   let hFF = false, meta = null, fx = null, soundNote = '', soundChecked = false
+  let speedNote = '', pictureNote = '', lastStats = null
 
   let client = null, torrent = null, timer = null, worker = false
   let helper = null, hHash = null, hRendered = false, hStream = null, hMagnet = ''
@@ -358,6 +363,7 @@ a{color:var(--acc)}
 
   function show (t) {
     t = t || empty()
+    lastStats = t
     $('prog').style.width = (t.progress * 100) + '%'
     $('pct').textContent = (t.progress * 100).toFixed(1) + '%'
     $('peers').textContent = t.numPeers
@@ -558,6 +564,13 @@ a{color:var(--acc)}
     v.addEventListener('timeupdate', () => {
       if (fx && meta && meta.duration && !drag) { const t = realTime(); sk.value = Math.round(t / meta.duration * 1000); $('tNow').textContent = clock(t) }
       // No sound decoded after a few seconds usually means a sound format the browser can't play.
+      if (!pictureNote && v.currentTime > 5 && 'webkitVideoDecodedByteCount' in v && v.webkitVideoDecodedByteCount === 0) {
+        const f = allFiles.find(x => x.i === current)
+        if (f && VIDEO.test(f.name)) {
+          pictureNote = 'The picture can\\'t play in this browser. The video is probably H.265 (HEVC) or Dolby Vision, which many phones and browsers can\\'t show.' + (helper !== null ? ' Use Copy link for VLC and open it in VLC.' : ' Use the helper, then Copy link for VLC.')
+          setHint()
+        }
+      }
       if (!soundChecked && v.currentTime > 5 && !fx && !extOn && 'webkitAudioDecodedByteCount' in v) {
         soundChecked = true
         const f = allFiles.find(x => x.i === current)
@@ -725,10 +738,75 @@ a{color:var(--acc)}
     if (pref && pref[0] !== aud.value) { aud.value = pref[0]; useAudio(pref[0]) }
   }
 
+  // ---- Why it keeps buffering: the download is slower than the video needs ----
+  function speedCheck () {
+    const v = $('video'), f = allFiles.find(x => x.i === current), st = lastStats
+    const lf = st && st.files && st.files.find(x => x.i === current)
+    if (!f || !st || !VIDEO.test(f.name) || st.done || (lf && lf.progress === 1)) { if (speedNote) { speedNote = ''; setHint() } return }
+    const dur = (meta && meta.duration) || (isFinite(v.duration) ? v.duration : 0)
+    if (!dur || !f.length) return
+    const need = f.length / dur, have = st.downloadSpeed || 0
+    const before = speedNote
+    if (have < need * 0.9) {
+      const left = Math.max(0, dur - realTime())
+      speedNote = 'It keeps stopping to load because this video needs about ' + size(need) + '/s and it\\'s downloading at ' + size(have) + '/s. ' +
+        (have > 0 ? 'Pausing it for about ' + time(left * (1 - have / need)) + ' lets it get far enough ahead to play to the end without stopping. ' : '') +
+        'A smaller version of the video (for example 720p) needs less speed.'
+    } else speedNote = ''
+    if (speedNote !== before) setHint()
+  }
+  {
+    const v = $('video')
+    v.addEventListener('waiting', () => setTimeout(speedCheck, 3000))
+    setInterval(() => { if (!v.paused && v.readyState < 3 && v.currentSrc) speedCheck() }, 5000)
+  }
+
+  // ---- Double-tap or double-click: right side +10 s, left side -10 s ----
+  {
+    const v = $('video'), fxEl = $('jump')
+    let lastTap = 0, lastSide = 0, lastTouchJump = 0, pend = 0, pendTimer = null, flashTimer = null
+    const sideOf = e => { const r = v.getBoundingClientRect(), x = (e.clientX - r.left) / r.width; return x < 0.4 ? -1 : x > 0.6 ? 1 : 0 }
+    function flash (d) {
+      fxEl.textContent = (d > 0 ? '+' : '\\u2212') + Math.abs(d) + ' s'
+      fxEl.className = 'jump on ' + (d > 0 ? 'r' : 'l')
+      clearTimeout(flashTimer); flashTimer = setTimeout(() => { fxEl.className = 'jump ' + (d > 0 ? 'r' : 'l') }, 500)
+    }
+    function jump (d) {
+      if (!v.currentSrc) return
+      if (fx && meta) {
+        // The converted stream restarts at the new point, so taps close together are added up first.
+        pend += d; flash(pend)
+        clearTimeout(pendTimer); pendTimer = setTimeout(() => { const t = realTime() + pend; pend = 0; playFixed(t, fx.a) }, 600)
+        return
+      }
+      const end = isFinite(v.duration) ? v.duration - 0.5 : Infinity
+      v.currentTime = Math.max(0, Math.min(v.currentTime + d, end))
+      flash(d)
+    }
+    v.addEventListener('dblclick', e => {
+      const s = sideOf(e)
+      if (!s || Date.now() - lastTouchJump < 600) return
+      e.preventDefault(); jump(10 * s)
+    })
+    v.addEventListener('pointerup', e => {
+      if (e.pointerType !== 'touch') return
+      const now = Date.now(), s = sideOf(e)
+      if (s && s === lastSide && now - lastTap < 350) {
+        // Chrome on Android already skips 10 s on a double-tap; only step in where it didn't.
+        const t0 = v.currentTime
+        lastTouchJump = now; lastTap = 0
+        setTimeout(() => { if (Math.abs(v.currentTime - t0) < 5) jump(10 * s); else flash(10 * s) }, 250)
+      }
+      else { lastTap = now; lastSide = s }
+    })
+  }
+
   function setHint () {
     const f = allFiles.find(x => x.i === current), hint = []
     if (f && /\\.mkv$/i.test(f.name)) hint.push(helper !== null && hFF ? 'Subtitles built into an MKV file don\\'t show in browsers. Use Copy link for VLC to get them.' : 'Subtitles and extra audio built into an MKV file don\\'t show in browsers.' + (helper !== null ? ' Use Copy link for VLC to get them.' : ''))
+    if (pictureNote) hint.push(pictureNote)
     if (soundNote) hint.push(soundNote)
+    if (speedNote) hint.push(speedNote)
     $('hint').textContent = hint.join(' '); $('hint').hidden = !hint.length
   }
 
@@ -746,7 +824,7 @@ a{color:var(--acc)}
     localSubs.forEach((x, k) => addOption(cc, 'l:' + k, x.label))
     $('audWrap').hidden = true
     if (l.length > 1) msg((VIDEO.test(f.name) ? 'Episode ' : 'Track ') + (l.findIndex(x => x.i === i) + 1) + ' of ' + l.length + ': ' + f.name)
-    soundNote = ''; soundChecked = false
+    soundNote = ''; soundChecked = false; speedNote = ''; pictureNote = ''
     setHint()
     // Keep the subtitle language you picked for the next episode.
     if (subPref) {
